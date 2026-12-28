@@ -1,0 +1,19 @@
+#!/bin/sh
+# Blocks force-pushes and branch deletions. The app commits trip data to
+# GitHub constantly, so anything that rewrites the remote branch could
+# throw away saved edits.
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" = "$zero" ]; then
+    echo "Blocked: deleting $remote_ref on GitHub."
+    exit 1
+  fi
+  [ "$remote_sha" = "$zero" ] && continue
+  if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "Blocked: this push would overwrite commits on GitHub (probably saved trip data)."
+    echo "Run 'git pull' first, then push again."
+    exit 1
+  fi
+done
+exit 0

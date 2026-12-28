@@ -211,18 +211,32 @@
       throw new Error('Could not save after several conflicts; try again');
     },
 
-    /* First-time setup: create the encrypted file from seed data. */
+    /* First-time setup: create the encrypted file from seed data.
+       Setup must NEVER overwrite an existing plan: it refuses if data.enc.json
+       already exists, and creates the file without a sha so GitHub itself
+       rejects the write (409/422) if one appears in the meantime. */
     async create(pass, data, token, repo) {
+      const exists = () => Object.assign(new Error('This repository already has a trip plan (data.enc.json). Setup stopped so it can’t be overwritten. Reload the page and unlock with your passphrase instead.'), { code: 'exists' });
+      if (repo) this.setRepo(repo);
+      if (token) {
+        this.token = token;
+        if (await this.apiGet()) throw exists();
+      }
       const salt = crypto.getRandomValues(new Uint8Array(16));
       this.key = await deriveKey(pass, salt, ITER);
       this.file = { salt: b64.from(salt), iter: ITER };
-      if (repo) this.setRepo(repo);
-      if (token) { this.token = token; await this.storeToken(token); }
+      if (token) await this.storeToken(token);
       const f = await this.buildFile(data, this.file.salt, ITER);
       this.file = f;
       if (token) {
-        this.sha = null;
-        await this.save(data, (l) => l);
+        const body = { message: 'Create plan', content: btoa(JSON.stringify(f)), branch: this.repo.branch || 'main' };
+        const res = await fetch(this.apiUrl(), { method: 'PUT', headers: this.headers(), body: JSON.stringify(body) });
+        if (res.status === 409 || res.status === 422) throw exists();
+        if (res.status === 401 || res.status === 403) throw Object.assign(new Error('GitHub token rejected'), { code: 'auth' });
+        if (!res.ok) throw new Error(`GitHub save failed (${res.status})`);
+        const j = await res.json();
+        this.sha = j.content.sha; this.source = 'github';
+        lsSet(LS.cache, { file: f, sha: this.sha });
       } else if (isLocalHost()) {
         lsSet(LS.local, f); this.source = 'local';
       }

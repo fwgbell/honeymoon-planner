@@ -1,0 +1,24 @@
+#!/bin/sh
+# Blocks local commits that change data.enc.json, the live encrypted trip plan.
+# The app saves the plan through the GitHub API, so it never runs this hook;
+# any local change to the file is a stale or reseeded copy that would
+# overwrite saved edits.
+f=data.enc.json
+
+# Mid-merge (e.g. after 'git pull'), the file must be exactly GitHub's
+# version (MERGE_HEAD), even if the local copy matches the last local commit.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  ours=$(git rev-parse -q ":$f" 2>/dev/null)
+  theirs=$(git rev-parse -q "MERGE_HEAD:$f" 2>/dev/null)
+  [ -n "$ours" ] && [ "$ours" = "$theirs" ] && exit 0
+  echo "Blocked: this merge resolves $f to something other than the GitHub version."
+  echo "Take GitHub's copy:  git checkout MERGE_HEAD -- $f"
+  exit 1
+fi
+
+git diff --cached --quiet -- "$f" && exit 0
+
+echo "Blocked: this commit changes $f (the live trip data)."
+echo "Code changes must never touch it. Unstage and discard with:"
+echo "  git restore --staged --worktree $f"
+exit 1
