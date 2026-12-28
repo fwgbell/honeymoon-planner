@@ -4,14 +4,15 @@
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-  const COLS = ['legs', 'hotels', 'transport', 'activities', 'expenses', 'allocations', 'tasks', 'notes', 'countries'];
+  const COLS = ['legs', 'hotels', 'transport', 'activities', 'expenses', 'allocations', 'tasks', 'notes', 'countries', 'packing'];
+  const PACKERS = [['fred', 'Fred'], ['flora', 'Flora']];
   const PALETTE = ['#c9925a', '#6f9465', '#4f9497', '#b0697e', '#7d7aa6', '#a58a4e'];
   const AIR_COLOR = '#8a877f';
 
   let D = null;
   const ui = {
     tab: 'today', sub: {}, expanded: {}, homeMode: null,
-    day: null, showAllTodo: false, scrolledToday: false, sheetDay: null,
+    day: null, showAllTodo: false, packDraft: '', packUndo: null, packConfirm: null, scrolledToday: false, sheetDay: null,
   };
 
   /* ---------------- Utilities ---------------- */
@@ -46,7 +47,7 @@
 
   function toast(msg, ms = 2800) {
     const t = $('#toast');
-    t.textContent = msg; t.classList.add('show');
+    t.textContent = msg; t.classList.remove('has-action'); t.classList.add('show');
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms);
   }
 
@@ -65,6 +66,17 @@
     return d;
   }
 
+  /* Each person's tick carries its own time (fredAt / floraAt), so if both tick the same
+     row on different devices before syncing, neither tick is lost. */
+  function mergePacking(a, b) {
+    const out = { ...((a.updatedAt || 0) >= (b.updatedAt || 0) ? a : b) };
+    PACKERS.forEach(([p]) => {
+      const src = (a[`${p}At`] || 0) >= (b[`${p}At`] || 0) ? a : b;
+      out[p] = !!src[p]; out[`${p}At`] = src[`${p}At`] || 0;
+    });
+    return out;
+  }
+
   function mergeData(local, remote) {
     const out = { ...remote, ...local };
     out.deleted = { ...(remote.deleted || {}) };
@@ -74,7 +86,7 @@
       (remote[c] || []).forEach((r) => { map.set(r.id, r); order.push(r.id); });
       (local[c] || []).forEach((l) => {
         const r = map.get(l.id);
-        if (!r) { map.set(l.id, l); order.push(l.id); } else if ((l.updatedAt || 0) >= (r.updatedAt || 0)) map.set(l.id, l);
+        if (!r) { map.set(l.id, l); order.push(l.id); } else if (c === 'packing') map.set(l.id, mergePacking(l, r)); else if ((l.updatedAt || 0) >= (r.updatedAt || 0)) map.set(l.id, l);
       });
       out[c] = order.map((id) => map.get(id)).filter((x) => !(out.deleted[x.id] >= (x.updatedAt || 0)));
     });
@@ -235,6 +247,7 @@
     right: '<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>',
     pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
     phone: '<svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg>',
+    cross: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
     minus: '<svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg>',
     pound: '<svg viewBox="0 0 24 24"><path d="M16.5 6.5A4.5 4.5 0 0 0 8.5 9v10.5H17M6.5 14h8"/></svg>',
   };
@@ -511,7 +524,37 @@
           </li>`).join('') || '<li class="empty">No tasks yet.</li>'}
         </ul>
         <div class="btn-row" style="margin-top:14px"><button class="btn btn-sm" data-act="add" data-col="tasks">${ICON.plus}Add task</button></div>
+
+        ${packingHTML()}
       </div>`;
+  }
+
+  function packingHTML() {
+    const items = D.packing;
+    const covered = items.filter((k) => PACKERS.every(([p]) => k[p])).length;
+    return `
+      <div class="sh"><h2 id="packTitle">Packing list</h2><span class="sh-meta">${covered} of ${items.length} covered by both</span></div>
+      ${items.length ? `<div class="pack-row pack-head" aria-hidden="true"><span></span>${PACKERS.map(([, name]) => `<span>${name}</span>`).join('')}<span></span></div>
+      <ul class="pack-list" aria-labelledby="packTitle">${items.map((k) => {
+        const title = esc(k.title || 'Untitled');
+        // Keep sits where the × was, so a double tap can't remove the row.
+        if (ui.packConfirm === k.id) return `
+        <li class="pack-row pack-confirm">
+          <span class="pack-name">Remove ${title}?</span>
+          <button type="button" class="btn btn-sm btn-danger" data-act="pack-remove" data-id="${esc(k.id)}" aria-label="Remove ${title}">Remove</button>
+          <button type="button" class="btn btn-sm btn-quiet" data-act="pack-keep" data-id="${esc(k.id)}" aria-label="Keep ${title}">Keep</button>
+        </li>`;
+        return `
+        <li class="pack-row">
+          <button type="button" class="pack-name ${PACKERS.every(([p]) => k[p]) ? 'done-text' : ''}" data-act="edit" data-col="packing" data-id="${esc(k.id)}" title="Rename">${title}</button>
+          ${PACKERS.map(([p, name]) => `<label class="pack-tick"><input type="checkbox" class="check" data-act="pack" data-who="${p}" data-id="${esc(k.id)}" ${k[p] ? 'checked' : ''} aria-label="${name} has ${title}"></label>`).join('')}
+          <button type="button" class="icon-btn" data-act="pack-ask" data-id="${esc(k.id)}" aria-label="Remove ${title}" title="Remove">${ICON.cross}</button>
+        </li>`;
+      }).join('')}</ul>` : '<p class="empty">Nothing on the list yet. Add the first item below.</p>'}
+      <form class="pack-add" id="packForm">
+        <input id="packNew" type="text" value="${esc(ui.packDraft)}" placeholder="Add an item, e.g. sun cream" aria-label="New packing item" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="btn">${ICON.plus}Add</button>
+      </form>`;
   }
 
   function evList(d) {
@@ -990,6 +1033,7 @@
     tasks: { title: 'Task', prefix: 'K', fields: () => [
       ['title', 'Task', 'textarea'], ['url', 'Link', 'url', null, true], ['done', 'Done', 'checkbox'],
     ] },
+    packing: { title: 'Packing item', prefix: 'P', fields: () => [['title', 'Item', 'text', null, true]] },
     legs: { title: 'Stop', prefix: 'L', fields: () => [
       ['place', 'Place', 'text', null, true], ['country', 'Country', 'select', countryOpts()],
       ['checkIn', 'Check-in', 'date'], ['checkOut', 'Check-out', 'date'],
@@ -1145,6 +1189,41 @@
     commit();
   }
 
+  function submitPacking(form) {
+    const title = $('#packNew', form).value.trim();
+    if (title) {
+      D.packing.push(touch({ id: uid('P'), title, fred: false, flora: false, fredAt: 0, floraAt: 0 }));
+      ui.packDraft = '';
+      commit(); render();
+    }
+    $('#packNew').focus(); // ready for the next item
+  }
+
+  function removePacking(id) {
+    const i = D.packing.findIndex((k) => k.id === id);
+    if (i < 0) return;
+    ui.packConfirm = null;
+    ui.packUndo = { rec: D.packing[i], i };
+    removeRec('packing', id);
+    render();
+    if (!Store.canWrite) return; // commit() has already explained that this device is read-only
+    toast(`Removed ${ui.packUndo.rec.title || 'item'}`, 6000);
+    const t = $('#toast');
+    t.classList.add('has-action');
+    t.insertAdjacentHTML('beforeend', '<button type="button" data-act="pack-undo">Undo</button>');
+  }
+
+  function undoPacking() {
+    const u = ui.packUndo;
+    $('#toast').classList.remove('show', 'has-action');
+    if (!u) return;
+    ui.packUndo = null;
+    // Newer than the deletion marker, so the row also comes back on the other device.
+    u.rec.updatedAt = Math.max(Date.now(), (D.deleted[u.rec.id] || 0) + 1);
+    D.packing.splice(u.i, 0, u.rec);
+    commit(); render();
+  }
+
   function openDay(date) {
     openSheet(fLong(date), `${dayBody(date, true)}
       <div class="form-actions" style="margin-top:22px"><button class="btn btn-sm" data-act="goto-day" data-date="${date}">Open on the Home screen</button></div>`);
@@ -1276,6 +1355,22 @@
       case 'act-ahead': { const a = find('activities'); a.needsBookingAhead = !a.needsBookingAhead; touch(a); commit(); afterQuickEdit(); break; }
       case 'act-short': { const a = find('activities'); a.status = a.status === 'shortlist' ? 'idea' : 'shortlist'; touch(a); commit(); afterQuickEdit(); break; }
       case 'task': { const k = find('tasks'); k.done = !k.done; touch(k); commit(); render(); break; }
+      case 'pack': {
+        const k = find('packing'), who = el.dataset.who;
+        k[who] = !k[who]; touch(k); k[`${who}At`] = k.updatedAt;
+        commit(); render();
+        // Keyboard users keep their place in the list (a click from the keyboard has detail 0).
+        if (e.detail === 0) { const c = $$('.pack-tick input').find((x) => x.dataset.id === id && x.dataset.who === who); if (c) c.focus(); }
+        break;
+      }
+      case 'pack-ask': ui.packConfirm = id; render(); $('[data-act="pack-keep"]').focus({ preventScroll: true }); break;
+      case 'pack-keep': {
+        ui.packConfirm = null; render();
+        const x = $$('[data-act="pack-ask"]').find((b) => b.dataset.id === id); if (x) x.focus({ preventScroll: true });
+        break;
+      }
+      case 'pack-remove': removePacking(id); break;
+      case 'pack-undo': undoPacking(); break;
       case 'tfilter': ui.sub.tFilter = el.dataset.v; render(); break;
       case 'todo-all': ui.showAllTodo = !ui.showAllTodo; render(); break;
       case 'day': {
@@ -1322,6 +1417,7 @@
     const f = e.target;
     if (f.id === 'editForm') { e.preventDefault(); submitEditor(f); return; }
     if (f.id === 'bookForm') { e.preventDefault(); submitBooking(f); return; }
+    if (f.id === 'packForm') { e.preventDefault(); submitPacking(f); return; }
     if (f.dataset.spend) { e.preventDefault(); submitSpend(f); return; }
     if (f.id === 'fxForm') {
       e.preventDefault();
@@ -1378,6 +1474,7 @@
 
   function onInput(e) {
     const t = e.target;
+    if (t.id === 'packNew') { ui.packDraft = t.value; return; }
     if (t.id === 'fxAmt' || t.id === 'fxCur') {
       const amt = num($('#fxAmt').value), cur = $('#fxCur').value;
       $('#fxOut').textContent = `£${toGBP(amt, cur).toLocaleString('en-GB', { maximumFractionDigits: 2 })}`;
