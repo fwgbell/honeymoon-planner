@@ -35,7 +35,7 @@ Either reuse the same token or make her a second one with the same settings. Sen
 ## The sections
 
 - **Home**: before the trip, what's still to book, most urgent first, with *Mark booked* on each item. During the trip it opens on **Today**: tonight's hotel (ref, address, directions, call), today's travel with times, plans, notes and *Log spending*.
-  Also on Home (Planning, or Trip overview during the trip) is the shared **Packing list**: type an item and press Enter to add it, tick it for Fred and for Flora, tap its name to rename it, or use the × to remove it (it asks first, and offers Undo).
+  Also on Home (Planning, or Trip overview during the trip) is the shared **Packing list**: type an item and press Enter to add it (or paste a list, one item per line), tick it for Fred and for Flora, tap its name to rename it, or use the × to remove it (it asks first, and offers Undo).
 - **Itinerary**: every day of the trip, a month calendar, and **Journeys** (all flights, trains and transfers).
 - **Stays**: compare the options for each stop, lock one in, then add the booking details.
 - **Activities**: ideas per stop; shortlist, flag *book ahead*, mark booked.

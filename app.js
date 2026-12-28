@@ -1199,6 +1199,27 @@
     $('#packNew').focus(); // ready for the next item
   }
 
+  /* Pasting several lines into the add box adds one item per line, skipping any already listed. */
+  function onPaste(e) {
+    if (e.target.id !== 'packNew' || !e.clipboardData) return;
+    const titles = lines(e.clipboardData.getData('text'));
+    if (titles.length < 2) return; // a single item pastes into the box as normal
+    e.preventDefault();
+    if (!Store.canWrite) { commit(); return; } // explains that this device is read-only
+    const key = (s) => String(s || '').trim().toLowerCase();
+    const seen = new Set(D.packing.map((k) => key(k.title)));
+    let added = 0;
+    titles.forEach((title) => {
+      if (seen.has(key(title))) return;
+      seen.add(key(title));
+      D.packing.push(touch({ id: `${uid('P')}${added}`, title, fred: false, flora: false, fredAt: 0, floraAt: 0 }));
+      added++;
+    });
+    if (added) { commit(); render(); }
+    const skipped = titles.length - added;
+    toast(`Added ${plural(added, 'item')}${skipped ? `, skipped ${skipped} already on the list` : ''}`, 5000);
+  }
+
   function removePacking(id) {
     const i = D.packing.findIndex((k) => k.id === id);
     if (i < 0) return;
@@ -1539,6 +1560,7 @@
     document.addEventListener('submit', onSubmit);
     document.addEventListener('change', onChange);
     document.addEventListener('input', onInput);
+    document.addEventListener('paste', onPaste);
     document.addEventListener('keydown', (e) => {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.aday')) { e.preventDefault(); openDay(e.target.dataset.date); }
       // In sheet forms, Enter in a field shouldn't submit and close the sheet; only the Save button does.
