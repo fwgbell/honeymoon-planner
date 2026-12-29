@@ -407,6 +407,27 @@ button.pack-name:hover { color: var(--orange-ink); }
 .pack-add input { flex: 1; min-width: 0; min-height: 44px; padding: 9px 11px; border: 1px solid var(--rule); border-radius: 0; background: #fff; font-size: 16px; }
 .pack-add input:focus { outline: none; border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
 
+.pack-wrap .group-label, .group-label + .pack-list { margin-top: 0; }
+.pack-wrap .group-label { padding-top: 22px; }
+.repack-row { grid-template-columns: minmax(0, 1fr); }
+.repack-row label { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 10px 0; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; }
+.repack-row .check { margin: 0; flex: none; }
+
+/* ---------- Home: up next ---------- */
+.next-what { font-size: 18px; line-height: 1.4; margin-bottom: 12px; overflow-wrap: anywhere; }
+.next-loose ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.next-loose li { padding: 4px 0; line-height: 1.4; }
+.panel > * + .next-loose { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+
+/* ---------- Search ---------- */
+.search-box { width: 100%; min-height: 48px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--rule); border-radius: 0; background: #fff; font-size: 17px; -webkit-appearance: none; appearance: none; }
+.search-box:focus { outline: none; border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
+.hits { list-style: none; margin: 0; padding: 0; }
+.hits li { border-bottom: 1px solid var(--rule); }
+.hits button { display: grid; gap: 2px; width: 100%; min-height: 48px; padding: 10px 0; background: none; border: 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.hits button:hover .title { color: var(--orange-ink); }
+.hits .meta { font-size: 14px; color: var(--olive); }
+
 /* ---------- Home: plan standing ---------- */
 .route { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin: 34px auto 0; max-width: 880px; }
 .route::before { content: ''; position: absolute; top: 6px; left: calc(50% / var(--n)); right: calc(50% / var(--n)); border-top: 1.5px dashed var(--orange); }
@@ -804,6 +825,7 @@ details.items li { display: flex; justify-content: space-between; gap: 10px; bor
 @media (min-width: 761px) { .cell .marks { display: none; } }
 
 @media (max-width: 380px) {
+  .wordmark { font-size: 18px; letter-spacing: .12em; margin-right: -.12em; }
   .tabbar a span { font-size: 11px; letter-spacing: 0; text-transform: none; }
   .band-title { font-size: 34px; }
   .subtabs a, .subtabs button { padding: 14px 14px; }

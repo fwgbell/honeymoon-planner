@@ -34,14 +34,18 @@ Either reuse the same token or make her a second one with the same settings. Sen
 
 ## The sections
 
-- **Home**: before the trip, what's still to book, most urgent first, with *Mark booked* on each item. During the trip it opens on **Today**: tonight's hotel (ref, address, directions, call), today's travel with times, plans, notes and *Log spending*.
+- **Home**: before the trip, what's still to book, most urgent first, with *Mark booked* on each item. During the trip it opens on **Today**: *Up next* with a countdown to the next journey or plan, tonight's hotel (ref, address, directions, call), today's travel with times, plans, notes and *Log spending*.
   **To do** holds everything that isn't a booking (visas, forms, insurance). A task can have a *Do by* date, a *Can be done from* date, a category and notes, and can be ticked once or separately by Fred and Flora. Dated tasks also appear on Today when they're due, and stay there until done. Type a task and press Enter, or paste a list, one per line.
-  Also on Home (Planning, or Trip overview during the trip) is the shared **Packing list**: type an item and press Enter to add it (or paste a list, one item per line), tick it for Fred and for Flora, tap its name to rename it, or use the × to remove it (it asks first, and offers Undo).
+  Also on Home (Planning, or Trip overview during the trip) is the shared **Packing list**: type an item and press Enter to add it (or paste a list, one item per line), tick it for Fred and for Flora, tap its name to rename it, or use the × to remove it (it asks first, and offers Undo). Items are grouped by category automatically; edit one to choose its category yourself. *Fred repack* and *Flora repack* give each person a fresh set of ticks for the things they brought, for use when changing hotels, without touching the original ticks.
   **Essentials** (the third view on Home) holds emergency numbers, insurance, card-blocking lines, embassies, medical details and contacts, with tap to call. The country you're in comes first. *Paste a list* adds several at once: `country | type | name | phone | note | link`, one per line. Don't store card numbers, PINs or passport numbers there.
 - **Itinerary**: every day of the trip, a month calendar, and **Journeys** (all flights, trains and transfers).
 - **Stays**: compare the options for each stop, lock one in, then add the booking details.
 - **Activities**: ideas per stop; shortlist, flag *book ahead*, mark booked.
 - **Budget**: where the money stands, a spending log (enter amounts in local currency; they convert to pounds), and a currency converter.
+
+**Search** (the magnifier at the top) looks through everything, including booking references and notes, and works offline.
+
+**Times** are always entered in the local time of the place. *Up next* works out the time zones from the countries of the stops; if one is wrong, set it on the journey or the country. Add an *Address or meeting point* to a journey or activity to get exact directions.
 
 Each country can have a header photo, a calendar colour and a local currency: tap *Add photo* on a header, or go to Settings → Country photos and colours. Photo links are stored inside the encrypted plan, not in the repo.
 
@@ -60,4 +64,4 @@ Each country can have a header photo, a calendar colour and a local currency: ta
 
 ## Local testing
 
-Run `python -m http.server 8765` and open http://127.0.0.1:8765/. With no repo configured, the app runs in *local test mode* and saves into the browser only. Adding `?today=2027-01-11` to the URL previews the in-trip "Today" screen for that date.
+Run `python -m http.server 8765` and open http://127.0.0.1:8765/. With no repo configured, the app runs in *local test mode* and saves into the browser only. Adding `?today=2027-01-11` to the URL previews the in-trip "Today" screen for that date; add `&now=08:30` to preview a time of day.
