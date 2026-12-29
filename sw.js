@@ -1,6 +1,6 @@
 /* Offline shell: network-first for app files, cache-first for fonts.
    The encrypted data file is never cached here (the app keeps its own copy). */
-const CACHE = 'honeymoon-v7';
+const CACHE = 'honeymoon-v8';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'manifest.json', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

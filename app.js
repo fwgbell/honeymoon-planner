@@ -725,18 +725,23 @@
     const hc = here && order.includes(here) ? country(here) : null;
     const row = (r) => {
       const title = esc(r.title || 'Untitled'), tel = telHref(r.phone), u = safeUrl(r.url);
-      const meta = [r.country ? country(r.country).name : '', r.who ? (PACKERS.find(([p]) => p === r.who) || [])[1] : ''].filter(Boolean).map(esc).join(' · ');
+      const who = r.who ? (PACKERS.find(([p]) => p === r.who) || [])[1] : '';
       return `<li>
-        <div class="grow">
-          <div class="title">${u ? `<a class="lnk" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title}</div>
-          ${meta ? `<div class="meta">${meta}</div>` : ''}
+        <div class="ess-info">
+          <div class="ess-top"><div class="title">${u ? `<a class="lnk" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title}</div><button class="btn btn-sm btn-quiet" data-act="edit" data-col="essentials" data-id="${esc(r.id)}" aria-label="Edit ${title}">Edit</button></div>
+          ${who ? `<div class="meta">${esc(who)}</div>` : ''}
           ${r.ref ? `<div class="ess-ref"><span class="k">Reference</span>${esc(r.ref)}</div>` : ''}
           ${r.notes ? `<div class="meta task-notes">${esc(r.notes)}</div>` : ''}
-          ${r.phone ? (tel ? `<a class="btn btn-orange ess-call" href="${esc(tel)}" aria-label="Call ${title}: ${esc(r.phone)}">${ICON.phone}<span>${esc(r.phone)}</span></a>` : `<div class="meta">${esc(r.phone)}</div>`) : ''}
         </div>
-        <div class="acts"><button class="btn btn-sm btn-quiet" data-act="edit" data-col="essentials" data-id="${esc(r.id)}" aria-label="Edit ${title}">Edit</button></div>
+        ${r.phone ? (tel ? `<a class="btn btn-orange ess-call" href="${esc(tel)}" aria-label="Call ${title}: ${esc(r.phone)}">${ICON.phone}<span>${esc(r.phone)}</span></a>` : `<span class="meta">${esc(r.phone)}</span>`) : ''}
       </li>`;
     };
+    // One block per country: its name, then its entries side by side where there's room.
+    const byCountry = (rs) => [...new Set(rs.map((r) => r.country || ''))].map((cid) => `
+        <section class="ess-block" style="--cc:${ccolor(cid) || 'var(--sand)'}">
+          <h3 class="ess-country">${cid ? esc(country(cid).name) : 'Whole trip'}${cid && cid === here ? '<span class="tag">You’re here</span>' : ''}</h3>
+          <ul class="ess-list">${rs.filter((r) => (r.country || '') === cid).map(row).join('')}</ul>
+        </section>`).join('');
     return `
       ${bandHTML({ title: 'Essentials', ctry: hc, stops: countryStops(), strip: hc ? `<b>${esc(hc.name)} first</b>${SEP}Works offline` : 'Works offline' })}
       ${sub}
@@ -744,7 +749,7 @@
         <p class="purpose">Who to call if something goes wrong, and the reference they’ll ask for.</p>
         ${groups.map(([kind, label, rs]) => `
         <div class="sh"><h2>${label}</h2><div class="btn-row"><button class="btn btn-sm btn-quiet" data-act="add" data-col="essentials" data-kind="${kind}" aria-label="Add to ${label}">${ICON.plus}Add</button></div></div>
-        ${rs.length ? `<ul class="rows task-list ess-list">${rs.map(row).join('')}</ul>` : '<p class="empty">Nothing here yet.</p>'}`).join('')}
+        ${rs.length ? byCountry(rs) : '<p class="empty">Nothing here yet.</p>'}`).join('')}
         <div class="btn-row" style="margin-top:32px"><button class="btn btn-sm" data-act="ess-paste">Paste a list</button></div>
       </div>`;
   }
