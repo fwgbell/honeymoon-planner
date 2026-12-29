@@ -548,12 +548,13 @@
 
   function taskRow(k, date) {
     const id = esc(k.id), title = esc(k.title || 'Untitled');
+    const some = k.each && !k.done && PACKERS.some(([p]) => k[p]);
     const when = taskWhen(k), late = taskLate(k, date);
     const cat = k.category ? (TASK_CATS.find(([v]) => v === k.category) || [])[1] : '';
     const meta = [when && `<span class="${late ? 'late' : ''}">${late ? 'Overdue: ' : ''}${esc(when)}</span>`, cat && esc(cat)].filter(Boolean).join(' · ');
     return `
       <li>
-        ${k.each ? '<span class="check-gap"></span>' : `<input type="checkbox" class="check" data-act="task" data-id="${id}" ${k.done ? 'checked' : ''} aria-label="Done: ${title}">`}
+        ${k.each ? `<input type="checkbox" class="check ${some ? 'part' : ''}" data-act="task" data-who="both" data-id="${id}" ${k.done ? 'checked' : ''} aria-label="Done by both${some ? ' (one of two so far)' : ''}: ${title}">` : `<input type="checkbox" class="check" data-act="task" data-id="${id}" ${k.done ? 'checked' : ''} aria-label="Done: ${title}">`}
         <div class="grow">
           <div class="title ${k.done ? 'done-text' : ''}">${safeUrl(k.url) ? `<a class="lnk" href="${esc(k.url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title}</div>
           ${meta ? `<div class="meta">${meta}</div>` : ''}
@@ -1465,7 +1466,10 @@
       case 'act-short': { const a = find('activities'); a.status = a.status === 'shortlist' ? 'idea' : 'shortlist'; touch(a); commit(); afterQuickEdit(); break; }
       case 'task': {
         const k = find('tasks'), who = el.dataset.who;
-        if (who) { k[who] = !k[who]; touch(k); k[`${who}At`] = k.updatedAt; k.done = PACKERS.every(([p]) => k[p]); } else { k.done = !k.done; touch(k); }
+        if (who === 'both') {
+          const to = !k.done; touch(k); k.done = to;
+          PACKERS.forEach(([p]) => { if (!!k[p] !== to) { k[p] = to; k[`${p}At`] = k.updatedAt; } });
+        } else if (who) { k[who] = !k[who]; touch(k); k[`${who}At`] = k.updatedAt; k.done = PACKERS.every(([p]) => k[p]); } else { k.done = !k.done; touch(k); }
         commit(); afterQuickEdit();
         if (e.detail === 0) { const c = $$('[data-act="task"]', $('#sheet').open ? $('#sheet') : $('#view')).find((x) => x.dataset.id === id && x.dataset.who === who); if (c) c.focus(); }
         break;
