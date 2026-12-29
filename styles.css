@@ -377,17 +377,26 @@ a { color: inherit; text-decoration: none; }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ref { font-family: var(--f-label); font-weight: 600; font-size: 14px; letter-spacing: .08em; }
 
+/* ---------- Tasks ---------- */
+.check-gap { flex: none; width: 22px; }
+.rows .meta .late { color: var(--warn); font-weight: 600; }
+.task-notes { white-space: pre-line; overflow-wrap: anywhere; }
+.task-ticks { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 4px; }
+.task-ticks label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
+.task-ticks .check { margin: 0; }
+
 /* ---------- Home: packing list ---------- */
 .pack-list { list-style: none; margin: 0; padding: 0; }
 .pack-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px 44px; align-items: center; }
 .pack-list .pack-row { border-bottom: 1px solid var(--rule); }
-.pack-head { padding: 12px 0 2px; font-family: var(--f-label); font-weight: 600; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--olive); text-align: center; }
+.pack-head { position: sticky; top: calc(var(--topbar-h) + 46px + env(safe-area-inset-top)); z-index: 10; background: var(--paper); border-bottom: 1px solid var(--rule); padding: 10px 0 8px; font-family: var(--f-label); font-weight: 600; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--olive); text-align: center; }
 .pack-name { min-height: 48px; padding: 10px 12px 10px 0; background: none; border: 0; text-align: left; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; }
 button.pack-name:hover { color: var(--orange-ink); }
 .pack-confirm { grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px; }
 .pack-confirm .pack-name { cursor: default; }
 .pack-tick { display: grid; place-items: center; min-height: 48px; cursor: pointer; }
 .pack-tick .check { margin: 0; }
+.pack-list button, .pack-list input { scroll-margin-top: 24px; } /* keep keyboard focus clear of the sticky names */
 .pack-add { display: flex; gap: 8px; margin-top: 14px; }
 .pack-add input { flex: 1; min-width: 0; min-height: 44px; padding: 9px 11px; border: 1px solid var(--rule); border-radius: 0; background: #fff; font-size: 16px; }
 .pack-add input:focus { outline: none; border-color: var(--orange); box-shadow: inset 0 0 0 1px var(--orange); }
@@ -716,7 +725,7 @@ details.items li { display: flex; justify-content: space-between; gap: 10px; bor
   .subtabs-inner { justify-content: flex-start; }
   .subtabs a, .subtabs button { padding: 15px 18px; font-size: 11px; letter-spacing: .12em; }
   .purpose { margin-top: 22px; font-size: 15px; text-align: left; }
-  .daybar { top: calc(var(--topbar-h) + env(safe-area-inset-top)); }
+  .daybar, .pack-head { top: calc(var(--topbar-h) + env(safe-area-inset-top)); }
 
   .sh { margin-top: 38px; }
   .route { grid-auto-flow: row; grid-template-columns: 1fr 1fr; gap: 14px 16px; margin: 24px 0 0; padding: 16px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
@@ -736,6 +745,9 @@ details.items li { display: flex; justify-content: space-between; gap: 10px; bor
   .rows .grow { flex-basis: calc(100% - 40px); }
   .rows .acts { margin-left: 34px; }
   .rows.plain .acts { margin-left: 0; }
+  .rows.task-list > li { flex-wrap: nowrap; }
+  .rows.task-list .grow { flex-basis: 0; }
+  .rows.task-list .acts { margin: -8px -8px 0 0; }
   .book-list .grow { flex-basis: 100%; }
   .book-list .acts { margin-left: 0; }
 

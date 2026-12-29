@@ -6,13 +6,14 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const COLS = ['legs', 'hotels', 'transport', 'activities', 'expenses', 'allocations', 'tasks', 'notes', 'countries', 'packing'];
   const PACKERS = [['fred', 'Fred'], ['flora', 'Flora']];
+  const TASK_CATS = [['', 'None'], ['forms', 'Visas and forms'], ['health', 'Health'], ['money', 'Money'], ['bookings', 'Bookings'], ['print', 'Print and pack'], ['home', 'Home and admin']];
   const PALETTE = ['#c9925a', '#6f9465', '#4f9497', '#b0697e', '#7d7aa6', '#a58a4e'];
   const AIR_COLOR = '#8a877f';
 
   let D = null;
   const ui = {
     tab: 'today', sub: {}, expanded: {}, homeMode: null,
-    day: null, showAllTodo: false, packDraft: '', packUndo: null, packConfirm: null, scrolledToday: false, sheetDay: null,
+    day: null, showAllTodo: false, packDraft: '', taskDraft: '', taskCat: '', showDoneTasks: false, packUndo: null, packConfirm: null, scrolledToday: false, sheetDay: null,
   };
 
   /* ---------------- Utilities ---------------- */
@@ -68,12 +69,20 @@
 
   /* Each person's tick carries its own time (fredAt / floraAt), so if both tick the same
      row on different devices before syncing, neither tick is lost. */
-  function mergePacking(a, b) {
+  function mergeTicks(a, b) {
     const out = { ...((a.updatedAt || 0) >= (b.updatedAt || 0) ? a : b) };
     PACKERS.forEach(([p]) => {
       const src = (a[`${p}At`] || 0) >= (b[`${p}At`] || 0) ? a : b;
       out[p] = !!src[p]; out[`${p}At`] = src[`${p}At`] || 0;
     });
+    return out;
+  }
+  /* A task ticked once merges like any other record; one that Fred and Flora each do merges per person. */
+  function mergeTask(a, b) {
+    const latest = (a.updatedAt || 0) >= (b.updatedAt || 0) ? a : b;
+    if (!latest.each) return latest;
+    const out = mergeTicks(a, b);
+    out.done = PACKERS.every(([p]) => out[p]);
     return out;
   }
 
@@ -86,7 +95,7 @@
       (remote[c] || []).forEach((r) => { map.set(r.id, r); order.push(r.id); });
       (local[c] || []).forEach((l) => {
         const r = map.get(l.id);
-        if (!r) { map.set(l.id, l); order.push(l.id); } else if (c === 'packing') map.set(l.id, mergePacking(l, r)); else if ((l.updatedAt || 0) >= (r.updatedAt || 0)) map.set(l.id, l);
+        if (!r) { map.set(l.id, l); order.push(l.id); } else if (c === 'packing') map.set(l.id, mergeTicks(l, r)); else if (c === 'tasks') map.set(l.id, mergeTask(l, r)); else if ((l.updatedAt || 0) >= (r.updatedAt || 0)) map.set(l.id, l);
       });
       out[c] = order.map((id) => map.get(id)).filter((x) => !(out.deleted[x.id] >= (x.updatedAt || 0)));
     });
@@ -120,6 +129,21 @@
   const transportOn = (date) => D.transport.filter((t) => t.date === date || (t.arrDate && t.arrDate === date && t.date !== date)).sort(byTime);
   const activitiesOn = (date) => D.activities.filter((a) => a.date === date).sort(byTime);
   const noteFor = (date) => D.notes.find((n) => n.id === `N-${date}`);
+  /* Tasks: all of these fields are optional. startOn = first day it can be done, due = last day,
+     each = Fred and Flora tick it separately (done is kept in step, so it is always the overall state). */
+  const taskOrder = (a, b) => (a.due || a.startOn || '9999').localeCompare(b.due || b.startOn || '9999');
+  const taskLate = (k, t) => !k.done && !!k.due && k.due < t;
+  const taskOpen = (k, date) => (k.startOn || k.due || '9999') <= date; // its first day has come
+  /* What to show on one day: tasks whose dates cover it, plus, on the real today, anything still undone. */
+  function tasksOn(date) {
+    const isToday = date === todayISO();
+    return D.tasks.filter((k) => taskOpen(k, date) && (date <= (k.due || k.startOn) || (isToday && !k.done))).sort(taskOrder);
+  }
+  function taskWhen(k) {
+    if (k.startOn && k.due) return k.startOn === k.due ? `On ${fDay(k.due)}` : fRange(k.startOn, k.due);
+    if (k.due) return `By ${fDay(k.due)}`;
+    return k.startOn ? `From ${fDay(k.startOn)}` : '';
+  }
   const isBooked = (a) => a.status === 'booked';
   const overnightFlight = (date) => D.transport.find((t) => t.date === date && t.arrDate && t.arrDate > t.date);
   function dayCountry(date) {
@@ -404,7 +428,10 @@
       </ul>` : '';
 
     const leg0 = legFor(date);
+    const todo = tasksOn(date);
     return `
+      ${todo.length ? `<div class="sh"><h3>To do</h3><span class="sh-meta">${todo.filter((k) => k.done).length} of ${todo.length} done</span></div>
+      <ul class="rows task-list">${todo.map((k) => taskRow(k, date)).join('')}</ul>` : ''}
       <div class="sh"><h3>Tonight</h3>${leg0 ? `<span class="sh-meta">Night ${diffDays(leg0.checkIn, date) + 1} of ${nights(leg0)} · Check out ${fDay(leg0.checkOut)}</span>` : ''}</div>
       ${tonightHTML(date)}
       <div class="day-actions"><button class="btn btn-sm btn-orange" data-act="spend" data-date="${date}" data-cat="${leg ? leg.country : ''}">${ICON.pound}Log spending</button><span class="small muted">Any currency; it converts to pounds.</span></div>
@@ -494,8 +521,6 @@
         ${hidden > 0 ? `<div class="btn-row" style="margin-top:12px"><button class="btn btn-sm" data-act="todo-all">Show ${hidden} more</button></div>` : ''}`;
     }).join('') || '<p class="empty">Everything is booked. Enjoy it.</p>';
 
-    const tasks = D.tasks;
-    const done = tasks.filter((k) => k.done).length;
     const fc = focusCountry();
 
     return `
@@ -515,18 +540,60 @@
           <a href="#budget"><span class="k">Budget</span><span class="v"><b>${money(committed)}</b>of ${money(ceil)}</span><span class="meter"><span style="width:${pct(committed, ceil)}%"></span></span><span class="go">${money(paid)} paid so far</span></a>
         </div>
 
-        <div class="sh"><h2>Before you travel</h2><span class="sh-meta">${done} of ${tasks.length} done</span></div>
-        <ul class="rows">${tasks.slice().sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0)).map((k) => `
-          <li>
-            <input type="checkbox" class="check" data-act="task" data-id="${k.id}" ${k.done ? 'checked' : ''} aria-label="Done">
-            <div class="grow"><div class="title ${k.done ? 'done-text' : ''}">${safeUrl(k.url) ? `<a class="lnk" href="${esc(k.url)}" target="_blank" rel="noopener noreferrer">${esc(k.title)}</a>` : esc(k.title)}</div></div>
-            <div class="acts"><button class="btn btn-sm btn-quiet" data-act="edit" data-col="tasks" data-id="${k.id}">Edit</button></div>
-          </li>`).join('') || '<li class="empty">No tasks yet.</li>'}
-        </ul>
-        <div class="btn-row" style="margin-top:14px"><button class="btn btn-sm" data-act="add" data-col="tasks">${ICON.plus}Add task</button></div>
+        ${tasksHTML()}
 
         ${packingHTML()}
       </div>`;
+  }
+
+  function taskRow(k, date) {
+    const id = esc(k.id), title = esc(k.title || 'Untitled');
+    const when = taskWhen(k), late = taskLate(k, date);
+    const cat = k.category ? (TASK_CATS.find(([v]) => v === k.category) || [])[1] : '';
+    const meta = [when && `<span class="${late ? 'late' : ''}">${late ? 'Overdue: ' : ''}${esc(when)}</span>`, cat && esc(cat)].filter(Boolean).join(' · ');
+    return `
+      <li>
+        ${k.each ? '<span class="check-gap"></span>' : `<input type="checkbox" class="check" data-act="task" data-id="${id}" ${k.done ? 'checked' : ''} aria-label="Done: ${title}">`}
+        <div class="grow">
+          <div class="title ${k.done ? 'done-text' : ''}">${safeUrl(k.url) ? `<a class="lnk" href="${esc(k.url)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title}</div>
+          ${meta ? `<div class="meta">${meta}</div>` : ''}
+          ${k.notes ? `<div class="meta task-notes">${esc(k.notes)}</div>` : ''}
+          ${k.each ? `<div class="task-ticks">${PACKERS.map(([p, name]) => `<label><input type="checkbox" class="check" data-act="task" data-who="${p}" data-id="${id}" ${k[p] ? 'checked' : ''} aria-label="${name} has done: ${title}">${name}</label>`).join('')}</div>` : ''}
+        </div>
+        <div class="acts"><button class="btn btn-sm btn-quiet" data-act="edit" data-col="tasks" data-id="${id}" aria-label="Edit ${title}">Edit</button></div>
+      </li>`;
+  }
+
+  function tasksHTML() {
+    const t = todayISO();
+    const all = D.tasks;
+    const used = TASK_CATS.filter(([v]) => v && all.some((k) => k.category === v));
+    const cat = used.some(([v]) => v === ui.taskCat) ? ui.taskCat : '';
+    const list = all.filter((k) => !cat || k.category === cat);
+    const open = list.filter((k) => !k.done).sort(taskOrder);
+    const done = list.filter((k) => k.done);
+    const soon = addDays(t, 3);
+    const now = open.filter((k) => taskOpen(k, t) || (k.due && k.due <= soon));
+    const later = open.filter((k) => !now.includes(k) && (k.due || k.startOn));
+    const undated = open.filter((k) => !k.due && !k.startOn);
+    const group = (label, ks, cls = '') => (ks.length ? `
+      ${label ? `<div class="group-label ${cls}"><span>${label}</span><span class="n">· ${ks.length}</span></div>` : ''}
+      <ul class="rows task-list">${ks.map((k) => taskRow(k, t)).join('')}</ul>` : '');
+    const chip = (v, l) => `<button type="button" class="chip ${cat === v ? 'on' : ''}" aria-pressed="${cat === v}" data-act="task-cat" data-v="${v}">${l}</button>`;
+    return `
+      <div class="sh"><h2>To do</h2><span class="sh-meta">${done.length} of ${list.length} done</span></div>
+      ${used.length ? `<div class="filters">${chip('', 'All')}${used.map(([v, l]) => chip(v, l)).join('')}</div>` : ''}
+      ${group('Do now', now, 'warn')}
+      ${group('Coming up', later)}
+      ${group(now.length || later.length ? 'No date' : '', undated)}
+      ${!open.length ? `<p class="empty">${list.length ? 'All done.' : 'No tasks yet.'}</p>` : ''}
+      ${done.length ? `<div class="btn-row" style="margin-top:14px"><button type="button" class="btn btn-sm btn-quiet" data-act="tasks-done" aria-expanded="${ui.showDoneTasks}">${ui.showDoneTasks ? 'Hide' : 'Show'} ${done.length} done</button></div>
+      ${ui.showDoneTasks ? group('', done) : ''}` : ''}
+      <form class="pack-add" id="taskForm">
+        <input id="taskNew" type="text" value="${esc(ui.taskDraft)}" placeholder="Add a task, or paste a list" aria-label="New task" autocomplete="off" enterkeyhint="done">
+        <button type="submit" class="btn">${ICON.plus}Add</button>
+      </form>
+      <div class="btn-row" style="margin-top:8px"><button type="button" class="btn btn-sm btn-quiet" data-act="add" data-col="tasks">Add with a date or notes</button></div>`;
   }
 
   function packingHTML() {
@@ -1031,7 +1098,10 @@
       ['label', 'Budget line', 'text', null, true], ['planned', 'Planned (£)', 'number'], ['notes', 'What it covers', 'textarea'],
     ] },
     tasks: { title: 'Task', prefix: 'K', fields: () => [
-      ['title', 'Task', 'textarea'], ['url', 'Link', 'url', null, true], ['done', 'Done', 'checkbox'],
+      ['title', 'Task', 'textarea'],
+      ['startOn', 'Can be done from', 'date'], ['due', 'Do by', 'date'],
+      ['category', 'Category', 'select', TASK_CATS], ['url', 'Link', 'url', null, true],
+      ['each', 'Fred and Flora each do this', 'checkbox'], ['notes', 'Notes', 'textarea'],
     ] },
     packing: { title: 'Packing item', prefix: 'P', fields: () => [['title', 'Item', 'text', null, true]] },
     legs: { title: 'Stop', prefix: 'L', fields: () => [
@@ -1147,6 +1217,7 @@
     const col = form.dataset.col;
     const id = form.dataset.id;
     let rec = id ? D[col].find((r) => r.id === id) : null;
+    const wasEach = !!(rec && rec.each);
     if (!rec) { rec = { id: uid(SCHEMA[col].prefix), ...form._defaults }; D[col].push(rec); }
     form._fields.forEach(([f, , type]) => {
       const el = form.elements[f];
@@ -1156,7 +1227,10 @@
       else rec[f] = el.value.trim();
     });
     if (col === 'legs' && rec.checkOut < rec.checkIn) { const t = rec.checkIn; rec.checkIn = rec.checkOut; rec.checkOut = t; }
+    if (col === 'tasks' && rec.startOn && rec.due && rec.due < rec.startOn) { const t = rec.startOn; rec.startOn = rec.due; rec.due = t; }
     touch(rec);
+    // Splitting a task between two people keeps whatever was already ticked.
+    if (col === 'tasks' && rec.each && !wasEach) PACKERS.forEach(([p]) => { rec[p] = !!rec.done; rec[`${p}At`] = rec.updatedAt; });
     commit();
     closeSheet();
     render();
@@ -1199,25 +1273,39 @@
     $('#packNew').focus(); // ready for the next item
   }
 
-  /* Pasting several lines into the add box adds one item per line, skipping any already listed. */
+  function submitTask(form) {
+    const title = $('#taskNew', form).value.trim();
+    if (title) {
+      D.tasks.push(touch({ id: uid('K'), title, done: false, category: ui.taskCat }));
+      ui.taskDraft = '';
+      commit(); render();
+    }
+    $('#taskNew').focus();
+  }
+
+  /* Pasting several lines into an add box adds one item per line, skipping any already listed. */
   function onPaste(e) {
-    if (e.target.id !== 'packNew' || !e.clipboardData) return;
-    const titles = lines(e.clipboardData.getData('text'));
+    const isTask = e.target.id === 'taskNew';
+    if ((!isTask && e.target.id !== 'packNew') || !e.clipboardData) return;
+    let titles = lines(e.clipboardData.getData('text'));
+    // Lists copied from elsewhere often bring their bullets, numbers or tick boxes with them.
+    if (isTask) titles = titles.map((s) => s.replace(/^(?:[-*•–]|\d+[.)])\s+/, '').replace(/^(?:\[[ xX]?\]|[☐☑✅])\s*/, '').trim()).filter(Boolean);
     if (titles.length < 2) return; // a single item pastes into the box as normal
     e.preventDefault();
     if (!Store.canWrite) { commit(); return; } // explains that this device is read-only
     const key = (s) => String(s || '').trim().toLowerCase();
-    const seen = new Set(D.packing.map((k) => key(k.title)));
+    const seen = new Set((isTask ? D.tasks : D.packing).map((k) => key(k.title)));
     let added = 0;
     titles.forEach((title) => {
       if (seen.has(key(title))) return;
       seen.add(key(title));
-      D.packing.push(touch({ id: `${uid('P')}${added}`, title, fred: false, flora: false, fredAt: 0, floraAt: 0 }));
+      if (isTask) D.tasks.push(touch({ id: `${uid('K')}${added}`, title, done: false, category: ui.taskCat }));
+      else D.packing.push(touch({ id: `${uid('P')}${added}`, title, fred: false, flora: false, fredAt: 0, floraAt: 0 }));
       added++;
     });
     if (added) { commit(); render(); }
     const skipped = titles.length - added;
-    toast(`Added ${plural(added, 'item')}${skipped ? `, skipped ${skipped} already on the list` : ''}`, 5000);
+    toast(`Added ${plural(added, isTask ? 'task' : 'item')}${skipped ? `, skipped ${skipped} already on the list` : ''}`, 5000);
   }
 
   function removePacking(id) {
@@ -1375,7 +1463,15 @@
       }
       case 'act-ahead': { const a = find('activities'); a.needsBookingAhead = !a.needsBookingAhead; touch(a); commit(); afterQuickEdit(); break; }
       case 'act-short': { const a = find('activities'); a.status = a.status === 'shortlist' ? 'idea' : 'shortlist'; touch(a); commit(); afterQuickEdit(); break; }
-      case 'task': { const k = find('tasks'); k.done = !k.done; touch(k); commit(); render(); break; }
+      case 'task': {
+        const k = find('tasks'), who = el.dataset.who;
+        if (who) { k[who] = !k[who]; touch(k); k[`${who}At`] = k.updatedAt; k.done = PACKERS.every(([p]) => k[p]); } else { k.done = !k.done; touch(k); }
+        commit(); afterQuickEdit();
+        if (e.detail === 0) { const c = $$('[data-act="task"]', $('#sheet').open ? $('#sheet') : $('#view')).find((x) => x.dataset.id === id && x.dataset.who === who); if (c) c.focus(); }
+        break;
+      }
+      case 'task-cat': ui.taskCat = el.dataset.v; render(); break;
+      case 'tasks-done': ui.showDoneTasks = !ui.showDoneTasks; render(); break;
       case 'pack': {
         const k = find('packing'), who = el.dataset.who;
         k[who] = !k[who]; touch(k); k[`${who}At`] = k.updatedAt;
@@ -1438,6 +1534,7 @@
     const f = e.target;
     if (f.id === 'editForm') { e.preventDefault(); submitEditor(f); return; }
     if (f.id === 'bookForm') { e.preventDefault(); submitBooking(f); return; }
+    if (f.id === 'taskForm') { e.preventDefault(); submitTask(f); return; }
     if (f.id === 'packForm') { e.preventDefault(); submitPacking(f); return; }
     if (f.dataset.spend) { e.preventDefault(); submitSpend(f); return; }
     if (f.id === 'fxForm') {
@@ -1495,6 +1592,7 @@
 
   function onInput(e) {
     const t = e.target;
+    if (t.id === 'taskNew') { ui.taskDraft = t.value; return; }
     if (t.id === 'packNew') { ui.packDraft = t.value; return; }
     if (t.id === 'fxAmt' || t.id === 'fxCur') {
       const amt = num($('#fxAmt').value), cur = $('#fxCur').value;
