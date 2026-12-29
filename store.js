@@ -11,6 +11,8 @@
     token: 'hm.tok',      // token encrypted under the passphrase key
     cache: 'hm.cache',    // last known ciphertext file + sha
     local: 'hm.local',    // local test mode storage
+    draft: 'hm.draft',    // edits not uploaded yet, encrypted: {salt, iter, iv, ct, at}
+    oldDrafts: 'hm.draft.old', // drafts written under a passphrase that has since changed
   };
 
   const enc = new TextEncoder();
@@ -34,6 +36,10 @@
   function lsGet(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
+
+  /* Weak signal can leave a request hanging for minutes, so every request gives up eventually. */
+  function limit(ms) { return typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined; }
+  const rekeyed = () => Object.assign(new Error('The passphrase was changed on another device. Lock and unlock with the new one.'), { code: 'rekeyed' });
 
   async function deriveKey(pass, salt, iter) {
     const base = await crypto.subtle.importKey('raw', enc.encode(pass.normalize('NFKC')), 'PBKDF2', false, ['deriveKey']);
@@ -99,7 +105,7 @@
 
     async apiGet() {
       const r = this.repo;
-      const res = await fetch(`${this.apiUrl()}?ref=${encodeURIComponent(r.branch || 'main')}`, { headers: this.headers(), cache: 'no-store' });
+      const res = await fetch(`${this.apiUrl()}?ref=${encodeURIComponent(r.branch || 'main')}`, { headers: this.headers(), cache: 'no-store', signal: limit(45000) });
       if (res.status === 404) return null;
       if (res.status === 401 || res.status === 403) throw Object.assign(new Error('GitHub token rejected (check it has Contents read/write on this repo)'), { code: 'auth' });
       if (!res.ok) throw new Error(`GitHub read failed (${res.status})`);
@@ -114,7 +120,7 @@
         if (local && !lsGet(LS.repo)) { this.file = local; this.source = 'local'; return local; }
       }
       try {
-        const res = await fetch(`./${FILE}?t=${Date.now()}`, { cache: 'no-store' });
+        const res = await fetch(`./${FILE}?t=${Date.now()}`, { cache: 'no-store', signal: limit(lsGet(LS.cache) ? 8000 : 60000) });
         if (res.ok) {
           this.file = await res.json();
           this.source = 'pages';
@@ -156,16 +162,61 @@
       if (!this.token) return null;
       const got = await this.apiGet();
       if (!got) return null;
-      const changed = got.sha !== this.sha;
-      this.sha = got.sha;
-      if (!changed) return null;
-      if (got.file.salt !== this.file.salt) {
-        throw Object.assign(new Error('The passphrase was changed on another device. Lock and unlock with the new one.'), { code: 'rekeyed' });
-      }
+      if (got.sha === this.sha) return null;
+      const data = await this.readRemote(got);
       this.file = got.file;
       this.source = 'github';
       lsSet(LS.cache, { file: got.file, sha: got.sha });
-      return JSON.parse(await decryptStr(this.key, got.file));
+      return data;
+    },
+
+    /* Decrypt GitHub's copy, and only then adopt its sha. Holding a sha whose contents we have
+       not read would let the next save overwrite them. */
+    async readRemote(got) {
+      if (got.file.salt !== this.file.salt) throw rekeyed();
+      const data = JSON.parse(await decryptStr(this.key, got.file));
+      this.sha = got.sha;
+      return data;
+    },
+
+    /* ---- Edits not uploaded yet, kept encrypted on this device ---- */
+    /* Returns true only if the draft really was stored. */
+    async saveDraft(data) {
+      if (!this.key || !this.file) return false;
+      const { salt, iter } = this.file;
+      try {
+        const box = await encryptStr(this.key, JSON.stringify(data));
+        localStorage.setItem(LS.draft, JSON.stringify({ salt, iter: iter || ITER, iv: box.iv, ct: box.ct, at: Date.now() }));
+        return true;
+      } catch (e) { return false; }
+    },
+    clearDraft() { lsDel(LS.draft); },
+    /* The draft's data, or null. One that this passphrase can't open is set aside, never dropped. */
+    async readDraft() {
+      const d = lsGet(LS.draft);
+      if (!d) return null;
+      if (d.salt === this.file.salt) {
+        try { return JSON.parse(await decryptStr(this.key, d)); } catch (e) { /* set aside below */ }
+      }
+      try {
+        localStorage.setItem(LS.oldDrafts, JSON.stringify((lsGet(LS.oldDrafts) || []).concat(d)));
+        lsDel(LS.draft);
+      } catch (e) { /* no room to move it: leave it where it is */ }
+      return null;
+    },
+    get oldDraftCount() { return (lsGet(LS.oldDrafts) || []).length; },
+    /* Open the drafts set aside under an earlier passphrase. The caller confirms with dropOldDrafts(). */
+    async openOldDrafts(pass) {
+      const opened = [];
+      for (const d of lsGet(LS.oldDrafts) || []) {
+        try { opened.push({ at: d.at, data: JSON.parse(await decryptStr(await deriveKey(pass, b64.to(d.salt), d.iter || ITER), d)) }); } catch (e) { /* another passphrase */ }
+      }
+      return opened;
+    },
+    dropOldDrafts(opened) {
+      const ats = opened.map((o) => o.at);
+      const left = (lsGet(LS.oldDrafts) || []).filter((d) => !ats.includes(d.at));
+      if (left.length) lsSet(LS.oldDrafts, left); else lsDel(LS.oldDrafts);
     },
 
     async buildFile(data, salt, iter) {
@@ -184,12 +235,13 @@
       if (!this.token) throw Object.assign(new Error('Read-only on this device: add a GitHub token in Settings to save'), { code: 'readonly' });
       let attempt = 0;
       let current = data;
-      if (!this.sha) { const g = await this.apiGet(); if (g) this.sha = g.sha; }
+      // Opened from the offline copy: this device may be behind, so merge GitHub's version first.
+      if (!this.sha) { const g = await this.apiGet(); if (g) current = merge(current, await this.readRemote(g)); }
       while (attempt++ < 4) {
         const f = await this.buildFile(current, this.file.salt, this.file.iter);
         const body = { message: 'Update plan', content: btoa(JSON.stringify(f)), branch: this.repo.branch || 'main' };
         if (this.sha) body.sha = this.sha;
-        const res = await fetch(this.apiUrl(), { method: 'PUT', headers: this.headers(), body: JSON.stringify(body) });
+        const res = await fetch(this.apiUrl(), { method: 'PUT', headers: this.headers(), body: JSON.stringify(body), signal: limit(60000) });
         if (res.ok) {
           const j = await res.json();
           this.sha = j.content.sha; this.file = f; this.source = 'github';
@@ -199,10 +251,7 @@
         if (res.status === 409 || res.status === 422) {
           const g = await this.apiGet();
           if (!g) { this.sha = null; continue; }
-          this.sha = g.sha;
-          if (g.file.salt !== this.file.salt) throw Object.assign(new Error('Passphrase changed elsewhere'), { code: 'rekeyed' });
-          const remote = JSON.parse(await decryptStr(this.key, g.file));
-          current = merge(current, remote);
+          current = merge(current, await this.readRemote(g));
           continue;
         }
         if (res.status === 401 || res.status === 403) throw Object.assign(new Error('GitHub token rejected'), { code: 'auth' });
@@ -259,7 +308,9 @@
       return true;
     },
 
-    async changePassphrase(newPass, data) {
+    async changePassphrase(newPass, data, merge) {
+      // Take in anything new from GitHub while we still hold the old key.
+      if (this.token) { const g = await this.apiGet(); if (g && g.sha !== this.sha) data = merge(data, await this.readRemote(g)); }
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const oldKey = this.key;
       const oldFile = this.file;
@@ -267,7 +318,7 @@
       this.file = { ...this.file, salt: b64.from(salt), iter: ITER };
       try {
         if (this.token) await this.storeToken(this.token);
-        await this.save(data, (l) => l);
+        return await this.save(data, merge);
       } catch (e) {
         this.key = oldKey; this.file = oldFile;
         if (this.token) await this.storeToken(this.token);

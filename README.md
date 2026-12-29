@@ -37,6 +37,7 @@ Either reuse the same token or make her a second one with the same settings. Sen
 - **Home**: before the trip, what's still to book, most urgent first, with *Mark booked* on each item. During the trip it opens on **Today**: tonight's hotel (ref, address, directions, call), today's travel with times, plans, notes and *Log spending*.
   **To do** holds everything that isn't a booking (visas, forms, insurance). A task can have a *Do by* date, a *Can be done from* date, a category and notes, and can be ticked once or separately by Fred and Flora. Dated tasks also appear on Today when they're due, and stay there until done. Type a task and press Enter, or paste a list, one per line.
   Also on Home (Planning, or Trip overview during the trip) is the shared **Packing list**: type an item and press Enter to add it (or paste a list, one item per line), tick it for Fred and for Flora, tap its name to rename it, or use the × to remove it (it asks first, and offers Undo).
+  **Essentials** (the third view on Home) holds emergency numbers, insurance, card-blocking lines, embassies, medical details and contacts, with tap to call. The country you're in comes first. *Paste a list* adds several at once: `country | type | name | phone | note | link`, one per line. Don't store card numbers, PINs or passport numbers there.
 - **Itinerary**: every day of the trip, a month calendar, and **Journeys** (all flights, trains and transfers).
 - **Stays**: compare the options for each stop, lock one in, then add the booking details.
 - **Activities**: ideas per stop; shortlist, flag *book ahead*, mark booked.
@@ -47,7 +48,7 @@ Each country can have a header photo, a calendar colour and a local currency: ta
 ## Day to day
 
 - **Sync.** Edits save automatically a couple of seconds after you make them, as an encrypted commit. Each device checks for the other's changes every minute and when the app is reopened. If you both edit at once, the changes are merged record by record.
-- **Offline.** Once a device has opened the plan, it keeps the encrypted copy. While travelling, the plan still unlocks without signal. Edits made offline save when you're back online, as long as the page stays open.
+- **Offline.** Once a device has opened the plan, it keeps the encrypted copy. While travelling, the plan still unlocks without signal. Edits made offline are stored encrypted on the device straight away, so it's safe to close the app; they upload and merge next time it's open with a connection. Tap the status dot to see where things stand. If the passphrase was changed on the other device before they uploaded, Settings offers *Recover older edits*.
 - **Locking.** Use the padlock button, or the plan locks itself after a period of inactivity (default 1 hour; change it in Settings).
 - **Backup.** Settings → Export JSON saves an **unencrypted** backup. Keep it private.
 

@@ -1,6 +1,6 @@
 /* Offline shell: network-first for app files, cache-first for fonts.
    The encrypted data file is never cached here (the app keeps its own copy). */
-const CACHE = 'honeymoon-v5';
+const CACHE = 'honeymoon-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'manifest.json', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -27,8 +27,12 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin) return;
   // 'no-cache' makes the browser check with the server every time (a cheap 304 when nothing changed),
   // so a new deploy shows up on the next load instead of after the HTTP cache expires.
-  e.respondWith(fetch(req.url, { cache: 'no-cache' }).then((res) => {
+  const net = fetch(req.url, { cache: 'no-cache' }).then((res) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
     return res;
-  }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));
+  });
+  const saved = () => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html'));
+  // On a signal too weak to answer within 5 seconds, open from the saved copy instead of hanging.
+  const slow = new Promise((ok) => setTimeout(ok, 5000)).then(() => caches.match(req, { ignoreSearch: true })).then((r) => r || net);
+  e.respondWith(Promise.race([net, slow]).catch(saved));
 });

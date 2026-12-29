@@ -4,9 +4,10 @@
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-  const COLS = ['legs', 'hotels', 'transport', 'activities', 'expenses', 'allocations', 'tasks', 'notes', 'countries', 'packing'];
+  const COLS = ['legs', 'hotels', 'transport', 'activities', 'expenses', 'allocations', 'tasks', 'notes', 'countries', 'packing', 'essentials'];
   const PACKERS = [['fred', 'Fred'], ['flora', 'Flora']];
   const TASK_CATS = [['', 'None'], ['forms', 'Visas and forms'], ['health', 'Health'], ['money', 'Money'], ['bookings', 'Bookings'], ['print', 'Print and pack'], ['home', 'Home and admin']];
+  const ESS_KINDS = [['emergency', 'Emergency numbers'], ['insurance', 'Insurance'], ['cards', 'Cards'], ['embassy', 'Embassies'], ['medical', 'Medical'], ['contact', 'Contacts']];
   const PALETTE = ['#c9925a', '#6f9465', '#4f9497', '#b0697e', '#7d7aa6', '#a58a4e'];
   const AIR_COLOR = '#8a877f';
 
@@ -21,6 +22,11 @@
   const num = (v) => { if (v === '' || v == null) return 0; const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
   const money = (n) => `${n < 0 ? '−' : ''}£${Math.round(Math.abs(n)).toLocaleString('en-GB')}`;
   const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+  /* The first number in the text, ready to dial: "+94 (0)11 539 0639" → +94115390639. */
+  const telHref = (s) => {
+    const m = String(s || '').replace(/(\+\d[\d\s]*)\(0\)/, '$1').match(/\+?\(?\d[\d\s().\-\u00a0]*/);
+    return m ? `tel:${m[0].replace(/[^+\d]/g, '')}` : '';
+  };
   const uid = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const lines = (s) => String(s || '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
   const plural = (n, w, p) => `${n} ${n === 1 ? w : (p || `${w}s`)}`;
@@ -194,51 +200,76 @@
   }
 
   /* ---------------- Sync ---------------- */
-  let dirty = false, saving = false, saveTimer = null, lastError = null, retryTimer = null;
+  let dirty = false, saving = false, pulling = false, saveTimer = null, lastError = null, retryTimer = null;
+  /* Every edit is first stored encrypted on this device (the draft), then uploaded. rev counts edits;
+     draftRev is the last one the draft holds. The draft goes only once GitHub has everything in it. */
+  let rev = 0, draftRev = 0, draftOK = true, draftJob = null;
+  const draftSafe = () => draftOK && draftRev === rev;
+
+  function keepDraft() {
+    if (draftJob) return draftJob;
+    draftJob = (async () => {
+      while (D && draftRev < rev) { const r = rev; draftOK = await Store.saveDraft(D); draftRev = r; }
+    })().finally(() => { draftJob = null; setSync(); });
+    return draftJob;
+  }
 
   function commit() {
     if (!Store.canWrite) { toast('Read-only on this device. Add a GitHub token in Settings to save changes.', 4500); return; }
-    dirty = true; lastError = null; setSync();
+    dirty = true; rev++; setSync();
+    keepDraft();
     clearTimeout(saveTimer); saveTimer = setTimeout(flush, 1500);
   }
 
   async function flush() {
-    if (saving || !dirty || !D) return;
+    if (saving || pulling || !dirty || !D) return; // pull() and flush() both pick up leftover edits when they finish
     if (!Store.canWrite) { setSync(); return; }
+    clearTimeout(retryTimer);
+    const r = rev;
     saving = true; dirty = false; setSync();
     try {
       const res = await Store.save(D, mergeData);
       if (res !== D) { D = mergeData(D, res); safeRender(); }
       lastError = null;
+      if (draftJob) await draftJob;
+      if (rev === r) Store.clearDraft();
     } catch (e) {
       dirty = true; lastError = e;
       if (e.code === 'auth') toast('GitHub token rejected. Update it in Settings.', 5000);
       else if (e.code === 'rekeyed') toast(e.message, 6000);
-      clearTimeout(retryTimer); retryTimer = setTimeout(flush, 20000);
+      retryTimer = setTimeout(flush, 20000);
     }
     saving = false; setSync();
     if (dirty && !lastError) { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 800); }
   }
 
   async function pull(quiet = true) {
-    if (!Store.token || saving || !D) return;
+    if (!Store.token || saving || pulling || !D) return;
+    pulling = true;
     try {
       const remote = await Store.pull();
-      if (remote) { D = mergeData(D, normalize(remote)); safeRender(); if (!quiet) toast('Updated with the latest changes'); }
+      if (remote && D) { D = mergeData(D, normalize(remote)); safeRender(); if (!quiet) toast('Updated with the latest changes'); }
       else if (!quiet) toast('Already up to date');
       lastError = null;
     } catch (e) {
       lastError = e;
       if (!quiet || e.code === 'rekeyed' || e.code === 'auth') toast(e.message, 5000);
     }
+    pulling = false;
     setSync();
+    if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(flush, lastError ? 20000 : 800); }
   }
 
   function syncState() {
     if (!Store.canWrite) return { txt: 'Read-only', cls: '', tip: 'This device can read the plan but not change it. Add a GitHub token in Settings to make changes.' };
     if (saving) return { txt: 'Saving', cls: 'busy', tip: 'Encrypting and saving your changes…' };
-    if (lastError) return { txt: navigator.onLine ? 'Not saved' : 'Offline', cls: 'err', tip: navigator.onLine ? `Changes not saved yet: ${lastError.message}` : "You're offline. Changes will save when you're back online, as long as this page stays open." };
+    if (dirty && !draftOK) return { txt: 'Not saved', cls: 'err', tip: 'This device has no room to store your changes. Keep the app open until you’re online and they’ve been saved.' };
+    if (dirty && draftSafe() && (lastError || !navigator.onLine)) {
+      const why = !navigator.onLine ? 'They’ll upload when you’re back online.' : lastError.code ? lastError.message : 'They haven’t reached GitHub yet; the app keeps trying.';
+      return { txt: 'On this device', cls: 'held', tip: `Your changes are saved on this device, so it’s safe to close the app. ${why}` };
+    }
     if (dirty) return { txt: 'Unsaved', cls: 'busy', tip: 'Changes will save in a moment.' };
+    if (lastError || !navigator.onLine) return { txt: navigator.onLine ? 'Can’t sync' : 'Offline', cls: navigator.onLine ? 'err' : '', tip: navigator.onLine ? `Couldn’t check for changes: ${lastError.message}` : 'You’re offline. You can keep reading and editing; changes are stored on this device until you’re back online.' };
     if (Store.localMode) return { txt: 'Local test', cls: 'busy', tip: 'Local test mode: changes are saved in this browser only.' };
     return { txt: 'Saved', cls: 'ok', tip: 'All changes are encrypted and saved.' };
   }
@@ -384,7 +415,7 @@
     }
     const u = safeUrl(h.url);
     const maps = h.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(h.address)}` : '';
-    const tel = h.phone ? `tel:${h.phone.replace(/[^+\d]/g, '')}` : '';
+    const tel = telHref(h.phone);
     return `<div class="panel">
       <h3 class="panel-title">${u ? `<a class="lnk" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(h.name)}</a>` : esc(h.name)}</h3>
       <p class="panel-sub">${sub}</p>
@@ -434,7 +465,7 @@
       <ul class="rows task-list">${todo.map((k) => taskRow(k, date)).join('')}</ul>` : ''}
       <div class="sh"><h3>Tonight</h3>${leg0 ? `<span class="sh-meta">Night ${diffDays(leg0.checkIn, date) + 1} of ${nights(leg0)} · Check out ${fDay(leg0.checkOut)}</span>` : ''}</div>
       ${tonightHTML(date)}
-      <div class="day-actions"><button class="btn btn-sm btn-orange" data-act="spend" data-date="${date}" data-cat="${leg ? leg.country : ''}">${ICON.pound}Log spending</button><span class="small muted">Any currency; it converts to pounds.</span></div>
+      <div class="day-actions"><button class="btn btn-sm btn-orange" data-act="spend" data-date="${date}" data-cat="${leg ? leg.country : ''}">${ICON.pound}Log spending</button>${inSheet ? '' : `<button class="btn btn-sm" data-act="sub" data-tab="today" data-v="essentials">${ICON.phone}Essentials</button>`}</div>
       <div class="day-grid">
         <div>
           <div class="sh"><h3>Travel</h3><div class="btn-row"><button class="btn btn-sm btn-quiet" data-act="add" data-col="transport" data-date="${date}">${ICON.plus}Add travel</button></div></div>
@@ -460,9 +491,10 @@
     const { t, inTrip, after } = tripState();
     const { start, end } = D.meta;
     const mode = ui.homeMode || (inTrip ? 'day' : 'plan');
-    const tabs = inTrip ? [['day', 'Today'], ['plan', 'Trip overview']] : [['plan', after ? 'Overview' : 'Planning'], ['day', 'Day by day']];
+    const tabs = (inTrip ? [['day', 'Today'], ['plan', 'Trip overview']] : [['plan', after ? 'Overview' : 'Planning'], ['day', 'Day by day']]).concat([['essentials', 'Essentials']]);
     const sub = subtabsHTML(tabs, mode, 'today', 'Home view');
 
+    if (mode === 'essentials') return essentialsHTML(sub, t);
     if (mode === 'day') {
       const day = ui.day || (inTrip ? t : start);
       ui.day = day;
@@ -544,6 +576,61 @@
 
         ${packingHTML()}
       </div>`;
+  }
+
+  /* ---------------- Essentials: who to call, and the reference they'll ask for ---------------- */
+  function essentialsHTML(sub, t) {
+    const here = dayCountry(t);
+    const order = D.countries.map((c) => c.id);
+    // Where you are now, then entries for the whole trip, then the other countries in trip order.
+    const rank = (r) => (r.country && r.country === here ? -2 : !r.country ? -1 : (order.indexOf(r.country) + 1 || 99));
+    const groups = ESS_KINDS.map(([kind, label]) => [kind, label, D.essentials.filter((r) => (r.kind || 'contact') === kind).sort((a, b) => rank(a) - rank(b))]);
+    const hc = here && order.includes(here) ? country(here) : null;
+    const row = (r) => {
+      const title = esc(r.title || 'Untitled'), tel = telHref(r.phone), u = safeUrl(r.url);
+      const meta = [r.country ? country(r.country).name : '', r.who ? (PACKERS.find(([p]) => p === r.who) || [])[1] : ''].filter(Boolean).map(esc).join(' · ');
+      return `<li>
+        <div class="grow">
+          <div class="title">${u ? `<a class="lnk" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title}</div>
+          ${meta ? `<div class="meta">${meta}</div>` : ''}
+          ${r.ref ? `<div class="ess-ref"><span class="k">Reference</span>${esc(r.ref)}</div>` : ''}
+          ${r.notes ? `<div class="meta task-notes">${esc(r.notes)}</div>` : ''}
+          ${r.phone ? (tel ? `<a class="btn btn-orange ess-call" href="${esc(tel)}" aria-label="Call ${title}: ${esc(r.phone)}">${ICON.phone}<span>${esc(r.phone)}</span></a>` : `<div class="meta">${esc(r.phone)}</div>`) : ''}
+        </div>
+        <div class="acts"><button class="btn btn-sm btn-quiet" data-act="edit" data-col="essentials" data-id="${esc(r.id)}" aria-label="Edit ${title}">Edit</button></div>
+      </li>`;
+    };
+    return `
+      ${bandHTML({ title: 'Essentials', ctry: hc, stops: countryStops(), strip: hc ? `<b>${esc(hc.name)} first</b>${SEP}Works offline` : 'Works offline' })}
+      ${sub}
+      <div class="wrap">
+        <p class="purpose">Who to call if something goes wrong, and the reference they’ll ask for.</p>
+        ${groups.map(([kind, label, rs]) => `
+        <div class="sh"><h2>${label}</h2><div class="btn-row"><button class="btn btn-sm btn-quiet" data-act="add" data-col="essentials" data-kind="${kind}" aria-label="Add to ${label}">${ICON.plus}Add</button></div></div>
+        ${rs.length ? `<ul class="rows task-list ess-list">${rs.map(row).join('')}</ul>` : '<p class="empty">Nothing here yet.</p>'}`).join('')}
+        <div class="btn-row" style="margin-top:32px"><button class="btn btn-sm" data-act="ess-paste">Paste a list</button></div>
+      </div>`;
+  }
+
+  function submitEssPaste(form) {
+    if (!Store.canWrite) { commit(); return; }
+    const key = (s) => String(s || '').trim().toLowerCase();
+    const sig = (r) => [r.kind, r.country, r.title, r.phone].map(key).join('|');
+    const seen = new Set(D.essentials.map(sig));
+    let added = 0, skipped = 0, unread = 0;
+    lines(form.elements.list.value).filter((l) => !l.startsWith('#')).forEach((l) => {
+      const [c, k, title, phone, notes, url] = l.split('|').map((x) => x.trim());
+      const ctry = D.countries.find((x) => key(x.name) === key(c) || key(x.id) === key(c));
+      const kind = ESS_KINDS.find(([v, label]) => k && (key(label).startsWith(key(k)) || v === key(k)));
+      if (!title || !kind || (c && !ctry)) { unread++; return; }
+      const rec = { id: `${uid('S')}${added}`, kind: kind[0], country: ctry ? ctry.id : '', title, phone: phone || '', notes: notes || '', url: safeUrl(url), ref: '', who: '' };
+      if (seen.has(sig(rec))) { skipped++; return; }
+      seen.add(sig(rec)); D.essentials.push(touch(rec)); added++;
+    });
+    if (!added && !skipped) { toast('No lines could be read. Check the format above the box.', 5000); return; }
+    if (added) commit();
+    closeSheet(); render();
+    toast(`Added ${plural(added, 'entry', 'entries')}${skipped ? `, skipped ${skipped} already there` : ''}${unread ? `. ${plural(unread, 'line')} couldn’t be read` : ''}`, 6000);
   }
 
   function taskRow(k, date) {
@@ -1104,6 +1191,13 @@
       ['category', 'Category', 'select', TASK_CATS], ['url', 'Link', 'url', null, true],
       ['each', 'Fred and Flora each do this', 'checkbox'], ['notes', 'Notes', 'textarea'],
     ] },
+    essentials: { title: 'Essential', prefix: 'S', fields: () => [
+      ['title', 'Name', 'text', null, true, 'For a bank card, the bank’s name is enough. Never put the card number or PIN here.'],
+      ['kind', 'Type', 'select', ESS_KINDS], ['country', 'Country', 'select', [['', 'Whole trip']].concat(countryOpts())],
+      ['phone', 'Phone, with country code', 'tel', null, true, 'One number per entry, so that tapping it calls the right one.'],
+      ['ref', 'Policy or reference number'], ['who', 'For', 'select', [['', 'Both of us']].concat(PACKERS)],
+      ['url', 'Link', 'url', null, true], ['notes', 'Notes', 'textarea'],
+    ] },
     packing: { title: 'Packing item', prefix: 'P', fields: () => [['title', 'Item', 'text', null, true]] },
     legs: { title: 'Stop', prefix: 'L', fields: () => [
       ['place', 'Place', 'text', null, true], ['country', 'Country', 'select', countryOpts()],
@@ -1355,6 +1449,12 @@
         <p>Status: <b>${esc(s.txt)}</b>. ${esc(s.tip)}</p>
         <div class="btn-row"><button class="btn btn-sm" data-act="sync-now" ${Store.token ? '' : 'disabled'}>Check for changes now</button></div>
       </div>
+      ${Store.oldDraftCount ? `<div class="settings-section">
+        <h3>Recover older edits</h3>
+        <p>Some changes on this device were made before the passphrase was changed and never uploaded. ${Store.canWrite ? 'Enter the old passphrase to add them to the plan.' : '<b>First add your GitHub token again below</b>, then enter the old passphrase here.'}</p>
+        <form class="form" id="oldForm"><div class="field half"><label for="oldPass">Old passphrase</label><input id="oldPass" type="password" autocomplete="off" required></div>
+          <div class="form-actions"><button class="btn btn-sm btn-fill" type="submit" ${Store.canWrite ? '' : 'disabled'}>Recover</button></div></form>
+      </div>` : ''}
       <div class="settings-section">
         <h3>Country photos and colours</h3>
         <p>Each country can have a header photo and a calendar colour.</p>
@@ -1418,11 +1518,17 @@
         if (col === 'hotels') Object.assign(def, { legId: el.dataset.leg });
         if (col === 'activities') Object.assign(def, { legId: el.dataset.leg || (legFor(el.dataset.date || '') || legs()[0] || {}).id, status: 'idea', date: el.dataset.date || '' });
         if (col === 'transport') Object.assign(def, { date: el.dataset.date || todayISO(), mode: 'flight', status: 'to-book', budgetCat: 'FLIGHTS' });
+        if (col === 'essentials') Object.assign(def, { kind: el.dataset.kind || 'contact' });
         if (col === 'expenses') Object.assign(def, { date: el.dataset.date || todayISO(), category: el.dataset.cat || 'OTHER' });
         if (col === 'legs') { const last = legs().slice(-1)[0]; Object.assign(def, { checkIn: last ? last.checkOut : D.meta.start, checkOut: last ? addDays(last.checkOut, 1) : D.meta.start, country: last ? last.country : '' }); }
         openEditor(col, null, def);
         break;
       }
+      case 'ess-paste':
+        openSheet('Paste a list', `<p class="sheet-lede">One entry per line, in this order: country, type, name, phone, note, link. Leave the country empty for the whole trip.</p>
+          <form class="form" id="essForm"><div class="field full"><label for="essList">Entries</label><textarea id="essList" name="list" rows="8" placeholder="France | Emergency | Ambulance | 15 | Free from any phone"></textarea></div>
+          <div class="form-actions"><button class="btn btn-fill" type="submit">Add</button><button class="btn btn-quiet" type="button" data-close>Cancel</button></div></form>`);
+        break;
       case 'spend': e.preventDefault(); openSheet('Log spending', spendFormHTML('spendSheet', { date: el.dataset.date, cat: el.dataset.cat })); break;
       case 'delete': {
         if (!el.classList.contains('armed')) { el.classList.add('armed'); el.textContent = 'Tap again to delete'; return; }
@@ -1510,7 +1616,7 @@
       }
       case 'sync-info': {
         const s = syncState();
-        if (Store.token && !saving) { toast(`${s.txt}. Checking for changes…`); pull(false); } else toast(s.tip, 4200);
+        if (dirty) { toast(s.tip, 5000); flush(); } else if (Store.token && !saving) { toast(`${s.txt}. Checking for changes…`); pull(false); } else toast(s.tip, 4200);
         break;
       }
       case 'sync-now': pull(false); break;
@@ -1539,6 +1645,17 @@
     if (f.id === 'editForm') { e.preventDefault(); submitEditor(f); return; }
     if (f.id === 'bookForm') { e.preventDefault(); submitBooking(f); return; }
     if (f.id === 'taskForm') { e.preventDefault(); submitTask(f); return; }
+    if (f.id === 'essForm') { e.preventDefault(); submitEssPaste(f); return; }
+    if (f.id === 'oldForm') {
+      e.preventDefault();
+      const opened = await Store.openOldDrafts($('#oldPass').value);
+      if (!opened.length) { toast('That passphrase doesn’t open the older edits', 5000); return; }
+      opened.forEach((o) => { D = mergeData(D, normalize(o.data)); });
+      commit(); await keepDraft();
+      if (draftSafe()) Store.dropOldDrafts(opened);
+      closeSheet(); render(); toast('Older edits recovered');
+      return;
+    }
     if (f.id === 'packForm') { e.preventDefault(); submitPacking(f); return; }
     if (f.dataset.spend) { e.preventDefault(); submitSpend(f); return; }
     if (f.id === 'fxForm') {
@@ -1565,8 +1682,18 @@
       const a = $('#np1').value, b = $('#np2').value;
       if (a !== b) { toast('The passphrases don’t match'); return; }
       if (!Store.passphraseOk(a)) { toast('Use at least 4 words or 16 characters'); return; }
-      try { await flush(); await Store.changePassphrase(a, D); toast('Passphrase changed'); closeSheet(); }
-      catch (err) { toast(err.message, 5000); }
+      if (saving || pulling) { toast('Still syncing. Try again in a moment.'); return; }
+      const r = rev;
+      saving = true; setSync(); // holds off other saves while the key changes
+      try {
+        const res = await Store.changePassphrase(a, D, mergeData);
+        if (res !== D) D = mergeData(D, res);
+        if (draftJob) await draftJob;
+        if (rev === r) { dirty = false; Store.clearDraft(); } else { rev++; await keepDraft(); }
+        lastError = null; toast('Passphrase changed'); closeSheet(); safeRender();
+      } catch (err) { toast(err.message, 5000); }
+      saving = false; setSync();
+      if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 800); }
     }
   }
 
@@ -1584,8 +1711,11 @@
     }
   }
 
-  const noteTimers = {};
+  const noteTimers = {}, notePending = {};
+  function savePendingNotes() { Object.entries(notePending).forEach(([d, text]) => { clearTimeout(noteTimers[d]); saveNote(d, text); }); }
   function saveNote(date, text) {
+    delete notePending[date];
+    if (!D) return;
     let n = noteFor(date);
     if (!n) { n = { id: `N-${date}`, date, text: '' }; D.notes.push(n); }
     if (n.text === text) return;
@@ -1606,6 +1736,7 @@
     if (t.dataset && t.dataset.note) {
       const d = t.dataset.note;
       $$(`[data-note-state="${d}"]`).forEach((s) => { s.textContent = 'Typing…'; });
+      notePending[d] = t.value;
       clearTimeout(noteTimers[d]); noteTimers[d] = setTimeout(() => saveNote(d, t.value), 700);
       return;
     }
@@ -1619,8 +1750,19 @@
 
   /* ---------------- Lock / idle ---------------- */
   let lastAct = Date.now();
+  let locking = false;
   async function lockApp() {
-    try { if (dirty) await flush(); } catch (e) { /* best effort */ }
+    if (locking) return;
+    locking = true;
+    savePendingNotes();
+    await keepDraft();
+    // Give the upload a moment, but don't wait on a bad connection: the draft holds the edits.
+    if (dirty) await Promise.race([flush(), new Promise((ok) => setTimeout(ok, 5000))]);
+    if ((dirty || saving) && !draftSafe()) {
+      locking = false;
+      toast('Not locked: your latest changes couldn’t be stored on this device. Get online so they can save first.', 7000);
+      return;
+    }
     Store.lock(); D = null;
     location.reload();
   }
@@ -1630,12 +1772,15 @@
   }
 
   /* ---------------- Start-up ---------------- */
-  function start(data) {
+  async function start(data) {
     D = normalize(data);
+    const draft = await Store.readDraft();
+    if (draft) { D = mergeData(normalize(draft), D); dirty = true; }
     $('#gate').hidden = true;
     $('#app').hidden = false;
     route();
-    if (Store.token) pull(true);
+    if (Store.token) pull(true); else if (dirty) flush();
+    if (Store.oldDraftCount) toast('Some changes made before the passphrase changed were never uploaded. You can recover them in Settings.', 8000);
     setInterval(() => { if (document.visibilityState === 'visible') pull(true); }, 60000);
     setInterval(checkIdle, 30000);
   }
@@ -1674,11 +1819,12 @@
       if (renderPending) setTimeout(() => { if (renderPending && !(document.activeElement && document.activeElement.closest('#view') && document.activeElement.matches('input, textarea, select'))) render(); }, 0);
     });
     ['pointerdown', 'keydown', 'scroll'].forEach((ev) => window.addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true }));
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkIdle(); pull(true); } });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkIdle(); pull(true); } else { savePendingNotes(); if (dirty) flush(); } });
+    window.addEventListener('pagehide', savePendingNotes);
     window.addEventListener('hashchange', route);
     window.addEventListener('online', () => { setSync(); if (dirty) flush(); });
     window.addEventListener('offline', setSync);
-    window.addEventListener('beforeunload', (e) => { if (dirty && D) { flush(); e.preventDefault(); e.returnValue = ''; } });
+    window.addEventListener('beforeunload', (e) => { savePendingNotes(); if ((dirty || saving) && D && !draftSafe()) { flush(); e.preventDefault(); e.returnValue = ''; } });
     $('#sheet').addEventListener('close', () => { ui.sheetDay = null; if (safeRender.pending) { safeRender.pending = false; render(); } });
     // Only dismiss on a genuine backdrop click: the press must start AND end on the dialog itself.
     // Otherwise a text-selection drag that ends outside the sheet would close it.
@@ -1695,7 +1841,7 @@
       e.preventDefault();
       const msg = $('#gateMsg'); const btn = e.target.querySelector('button');
       msg.textContent = 'Unlocking…'; btn.disabled = true;
-      try { const data = await Store.unlock($('#pass').value); $('#pass').value = ''; msg.textContent = ''; start(data); }
+      try { const data = await Store.unlock($('#pass').value); $('#pass').value = ''; msg.textContent = ''; await start(data); }
       catch (err) { msg.textContent = err.code === 'pass' ? 'That passphrase didn’t work. Check it and try again.' : err.message; }
       btn.disabled = false;
     });
